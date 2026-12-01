@@ -7,113 +7,94 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Download repository
-      - name: Checkout source
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Configure Java
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 3. Configure Gradle
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 4. Configure Android SDK
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      # 5. Accept licences and install SDK packages
-      - name: Configure Android SDK
+      - name: Install required Android SDK packages
         shell: bash
         run: |
-          set -e
-
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
-
-          echo "Android SDK: $SDK_ROOT"
-
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager | sort -V | tail -n 1)
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            exit 1
-          fi
-
-          echo "Using SDK manager: $SDKMANAGER"
-
-          # Accept all Android SDK licences.
-          # Disable pipefail temporarily to avoid
-          # the harmless 'yes' broken-pipe error.
-          set +o pipefail
-
-          yes | "$SDKMANAGER" \
-            --sdk_root="$SDK_ROOT" --licenses
-
-          set -o pipefail
-
-          # Install required Android packages.
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
+          set -euo pipefail
+          sdkmanager --install \
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      # 6. Extract Android project
-      - name: Extract Android project
+      - name: Extract VF Stock Manager project
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
+          ZIP_FILE="VF-Stock-Manager-Android-Project.zip"
 
-          if [ ! -f VF-Stock-Manager-Android-Project.zip ]; then
-            echo "ERROR: Project ZIP not found in repository root"
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found in repository root."
+            ls -la
             exit 1
           fi
 
           mkdir -p source
+          unzip -q "$ZIP_FILE" -d source
 
-          unzip -q VF-Stock-Manager-Android-Project.zip \
-            -d source
+          PROJECT_DIR="source/cart3r-loadout"
 
-          if [ ! -f source/cart3r-loadout/settings.gradle ]; then
-            echo "ERROR: Android project extraction failed"
+          if [ ! -f "$PROJECT_DIR/settings.gradle" ]; then
+            echo "ERROR: Android project not found."
+            find source -maxdepth 4 -type f | sort
             exit 1
           fi
 
-          echo "Project extracted successfully"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
+            echo "ERROR: App module not found."
+            find source -maxdepth 5 -type f | sort
+            exit 1
+          fi
 
-      # 7. Build Android APK
-      - name: Build VF Stock Manager APK
+          echo "Project structure verified."
+
+      - name: Build debug APK
         working-directory: source/cart3r-loadout
-        run: |
-          gradle --no-daemon clean assembleDebug
-
-      # 8. Verify APK
-      - name: Verify APK
         shell: bash
         run: |
-          APK="source/cart3r-loadout/app/build/outputs/apk/debug/app-debug.apk"
+          set -euo pipefail
+          gradle --no-daemon --stacktrace clean assembleDebug
 
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK was not generated"
+      - name: Verify generated APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_PATH="source/cart3r-loadout/app/build/outputs/apk/debug/app-debug.apk"
+
+          if [ ! -s "$APK_PATH" ]; then
+            echo "ERROR: APK missing or empty."
             exit 1
           fi
 
-          echo "APK successfully generated"
-          ls -lh "$APK"
+          echo "APK generated successfully:"
+          ls -lh "$APK_PATH"
 
-      # 9. Upload APK artifact
       - name: Upload VF Stock Manager APK
         uses: actions/upload-artifact@v4
         with:
