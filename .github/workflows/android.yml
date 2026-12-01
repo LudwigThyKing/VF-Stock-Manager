@@ -1,4 +1,3 @@
-
 name: Build VF Stock Manager APK
 
 "on":
@@ -55,8 +54,8 @@ jobs:
 
           ZIP_FILE=""
           for candidate in \
-            "VF-Stock-Manager-Android-Project.zip" \
-            "VF-Stock-Manager-JVM17-Fix.zip"; do
+            "VF-Stock-Manager-JVM17-Fix.zip" \
+            "VF-Stock-Manager-Android-Project.zip"; do
             if [ -f "$candidate" ]; then
               ZIP_FILE="$candidate"
               break
@@ -64,22 +63,20 @@ jobs:
           done
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: VF Stock Manager project ZIP not found."
+            echo "ERROR: Could not find the VF Stock Manager project ZIP in the repository root."
+            echo "Expected VF-Stock-Manager-Android-Project.zip (or VF-Stock-Manager-JVM17-Fix.zip)."
+            echo "Repository files:"
             ls -la
             exit 1
           fi
 
           echo "Using project archive: $ZIP_FILE"
-
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
-          SETTINGS_FILE="$(find source -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -print -quit)"
-
+          SETTINGS_FILE="$(find source -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: Android project settings file not found."
+            echo "ERROR: settings.gradle or settings.gradle.kts was not found after extraction."
             find source -maxdepth 5 -type f | sort
             exit 1
           fi
@@ -92,24 +89,24 @@ jobs:
           fi
 
           if [ ! -f "$APP_BUILD_FILE" ]; then
-            echo "ERROR: App Gradle file not found."
+            echo "ERROR: The Android app module build file was not found."
             find "$PROJECT_DIR" -maxdepth 4 -type f | sort
             exit 1
           fi
 
-          echo "Project directory: $PROJECT_DIR"
+          echo "Android project directory: $PROJECT_DIR"
+          echo "App Gradle file: $APP_BUILD_FILE"
 
-          # Verify Java 17 configuration.
+          # The corrected project must compile Java and Kotlin to JVM 17.
           if ! grep -q 'VERSION_17' "$APP_BUILD_FILE"; then
-            echo "ERROR: Java compatibility is not set to 17."
-            echo "Upload the corrected JVM17 project ZIP."
+            echo "ERROR: App Gradle file does not set Java source/target compatibility to Java 17."
+            echo "Upload the corrected VF-Stock-Manager-JVM17-Fix project ZIP."
             exit 1
           fi
 
-          # Verify Kotlin 17 configuration.
           if ! grep -q "jvmTarget.*17" "$APP_BUILD_FILE"; then
-            echo "ERROR: Kotlin jvmTarget is not set to 17."
-            echo "Upload the corrected JVM17 project ZIP."
+            echo "ERROR: App Gradle file does not set Kotlin jvmTarget to 17."
+            echo "Upload the corrected VF-Stock-Manager-JVM17-Fix project ZIP."
             exit 1
           fi
 
@@ -135,13 +132,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           APK_PATH="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK_PATH" ]; then
-            echo "ERROR: APK was not generated or is empty."
-            find "$PROJECT_DIR/app/build/outputs" \
-              -type f -name '*.apk' -print 2>/dev/null || true
+            echo "ERROR: APK was not generated or is empty: $APK_PATH"
+            echo "Available APK outputs:"
+            find "$PROJECT_DIR/app/build/outputs" -type f -name '*.apk' -print 2>/dev/null || true
             exit 1
           fi
 
