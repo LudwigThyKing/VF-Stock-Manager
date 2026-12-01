@@ -1,7 +1,7 @@
 
 name: Build VF Stock Manager APK
 
-on:
+"on":
   workflow_dispatch:
   push:
     branches:
@@ -10,10 +10,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: vf-stock-manager-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -35,7 +40,7 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install required Android SDK packages
+      - name: Install Android SDK 35 packages
         shell: bash
         run: |
           set -euo pipefail
@@ -43,39 +48,84 @@ jobs:
             "platforms;android-35" \
             "build-tools;35.0.0"
 
-      - name: Extract VF Stock Manager project
+      - name: Extract and validate VF Stock Manager project
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE="VF-Stock-Manager-Android-Project.zip"
 
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: Project ZIP not found in repository root."
+          ZIP_FILE=""
+          for candidate in \
+            "VF-Stock-Manager-Android-Project.zip" \
+            "VF-Stock-Manager-JVM17-Fix.zip"; do
+            if [ -f "$candidate" ]; then
+              ZIP_FILE="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: VF Stock Manager project ZIP not found."
             ls -la
             exit 1
           fi
 
+          echo "Using project archive: $ZIP_FILE"
+
           mkdir -p source
           unzip -q "$ZIP_FILE" -d source
 
-          PROJECT_DIR="source/cart3r-loadout"
+          SETTINGS_FILE="$(find source -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -print -quit)"
 
-          if [ ! -f "$PROJECT_DIR/settings.gradle" ]; then
-            echo "ERROR: Android project not found."
-            find source -maxdepth 4 -type f | sort
-            exit 1
-          fi
-
-          if [ ! -f "$PROJECT_DIR/app/build.gradle" ]; then
-            echo "ERROR: App module not found."
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: Android project settings file not found."
             find source -maxdepth 5 -type f | sort
             exit 1
           fi
 
-          echo "Project structure verified."
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          APP_BUILD_FILE="$PROJECT_DIR/app/build.gradle"
 
-      - name: Build debug APK
-        working-directory: source/cart3r-loadout
+          if [ ! -f "$APP_BUILD_FILE" ]; then
+            APP_BUILD_FILE="$PROJECT_DIR/app/build.gradle.kts"
+          fi
+
+          if [ ! -f "$APP_BUILD_FILE" ]; then
+            echo "ERROR: App Gradle file not found."
+            find "$PROJECT_DIR" -maxdepth 4 -type f | sort
+            exit 1
+          fi
+
+          echo "Project directory: $PROJECT_DIR"
+
+          # Verify Java 17 configuration.
+          if ! grep -q 'VERSION_17' "$APP_BUILD_FILE"; then
+            echo "ERROR: Java compatibility is not set to 17."
+            echo "Upload the corrected JVM17 project ZIP."
+            exit 1
+          fi
+
+          # Verify Kotlin 17 configuration.
+          if ! grep -q "jvmTarget.*17" "$APP_BUILD_FILE"; then
+            echo "ERROR: Kotlin jvmTarget is not set to 17."
+            echo "Upload the corrected JVM17 project ZIP."
+            exit 1
+          fi
+
+          echo "Java and Kotlin JVM 17 settings verified."
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Confirm build toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version
+          gradle --version
+          sdkmanager --list_installed
+
+      - name: Build VF Stock Manager debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
         shell: bash
         run: |
           set -euo pipefail
@@ -85,10 +135,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK_PATH="source/cart3r-loadout/app/build/outputs/apk/debug/app-debug.apk"
+
+          APK_PATH="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
 
           if [ ! -s "$APK_PATH" ]; then
-            echo "ERROR: APK missing or empty."
+            echo "ERROR: APK was not generated or is empty."
+            find "$PROJECT_DIR/app/build/outputs" \
+              -type f -name '*.apk' -print 2>/dev/null || true
             exit 1
           fi
 
@@ -99,6 +152,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: VF-STOCK-MANAGER-APK
-          path: source/cart3r-loadout/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
